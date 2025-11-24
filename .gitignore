@@ -2,3 +2,4 @@ client1/downloads
 client1/arquivos
 client1/historico_de_upload_download.txt
 build/
+go.mod
