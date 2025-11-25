@@ -10,10 +10,6 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 3 {
-		log.Fatal("Uso: go run chunkserver.go <porta> <master_addr>")
-	}
-
 	port, _ := strconv.Atoi(os.Args[1])
 	listenAddr := ":" + strconv.Itoa(port)
 	masterAddr := os.Args[2]

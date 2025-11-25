@@ -7,10 +7,6 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 4 {
-		log.Fatal("Uso: go run client.go put <arquivo> <caminho_remoto> | get <caminho_remoto> <arquivo_local>")
-	}
-
 	action := os.Args[1]
 	masterAddr := ":3000"
 

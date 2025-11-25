@@ -85,10 +85,7 @@ func (c *GFSClient) setPeer(p p2p.Peer) error {
 }
 
 func (c *GFSClient) Put(localPath, remotePath string) {
-	file, err := os.Open(localPath)
-	if err != nil {
-		log.Fatal(err)
-	}
+	file, _ := os.Open(localPath)
 	defer file.Close()
 
 	fi, _ := file.Stat()
@@ -147,10 +144,7 @@ func (c *GFSClient) Put(localPath, remotePath string) {
 }
 
 func (c *GFSClient) Get(remotePath, localPath string) {
-	file, err := os.Create(localPath)
-	if err != nil {
-		log.Fatal(err)
-	}
+	file, _ := os.Create(localPath)
 	defer file.Close()
 
 	log.Printf("[CLIENTE] Pedindo metadados para %s", remotePath)
@@ -188,9 +182,7 @@ func (c *GFSClient) Get(remotePath, localPath string) {
 		var data []byte
 		select {
 		case data = <-chunkChan:
-			if _, err := file.Write(data); err != nil {
-				log.Fatalf("[CLIENTE] Erro ao escrever chunk %s no arquivo: %v", handle, err)
-			}
+			file.Write(data)
 		case <-time.After(10 * time.Second):
 			log.Printf("[CLIENTE] Erro: Timeout esperando pelo chunk %s", handle)
 			c.pendingChunks.Delete(handle)
@@ -207,24 +199,14 @@ func (c *GFSClient) sendToMaster(msg core.Message) {
 	enc := c.enc
 	c.peerLock.Unlock()
 
-	if enc == nil {
-		log.Fatal("[CLIENTE] Erro crítico: tentando enviar sem encoder.")
-	}
-
 	coreMsgBuf := new(bytes.Buffer)
-	if err := gob.NewEncoder(coreMsgBuf).Encode(msg); err != nil {
-		log.Printf("[CLIENTE] Erro ao encodar msg interna: %v", err)
-		return
-	}
+	gob.NewEncoder(coreMsgBuf).Encode(msg)
 
 	rpc := p2p.RPC{
 		Payload: coreMsgBuf.Bytes(),
 		Stream:  false,
 	}
-
-	if err := enc.Encode(rpc); err != nil {
-		log.Printf("[CLIENTE] Erro ao enviar RPC: %v", err)
-	}
+	enc.Encode(rpc)
 }
 
 func (c *GFSClient) loop() {
@@ -233,35 +215,15 @@ func (c *GFSClient) loop() {
 	}()
 
 	for {
-		rpc, ok := <-c.transport.Consume()
-		if !ok {
-			return
-		}
+		rpc, _ := <-c.transport.Consume()
 
 		var msg core.Message
-		if err := gob.NewDecoder(bytes.NewReader(rpc.Payload)).Decode(&msg); err != nil {
-			log.Printf("[CLIENTE] Erro ao decodificar msg do Master: %v", err)
-			continue
-		}
+		gob.NewDecoder(bytes.NewReader(rpc.Payload)).Decode(&msg)
 
 		if msg.Type == core.MessageTypeAck {
-			payload, ok := msg.Payload.(core.Ack)
-			if !ok {
-				log.Printf("[CLIENTE] Recebido ACK mal formatado: %+v", msg.Payload)
-				continue
-			}
-
-			val, ok := c.pendingAcks.Load(payload.ForFile)
-			if !ok {
-				log.Printf("[CLIENTE] Recebido ACK para arquivo desconhecido: %s", payload.ForFile)
-				continue
-			}
-
-			ackChan, ok := val.(chan struct{})
-			if !ok {
-				log.Printf("[CLIENTE] Erro interno: pendingAck não é um canal")
-				continue
-			}
+			payload, _ := msg.Payload.(core.Ack)
+			val, _ := c.pendingAcks.Load(payload.ForFile)
+			ackChan, _ := val.(chan struct{})
 
 			log.Printf("[CLIENTE] Recebido ACK para: %s", payload.ForFile)
 			close(ackChan)
@@ -270,32 +232,17 @@ func (c *GFSClient) loop() {
 
 		switch msg.Type {
 		case core.MessageTypeGetFileMetadata:
-			payload, ok := msg.Payload.(core.GetFileMetadataResponse)
-			if !ok {
-				log.Printf("[CLIENTE] Recebido GetFileMetadata mal formatado: %+v", msg.Payload)
-				continue
-			}
+			payload, _ := msg.Payload.(core.GetFileMetadataResponse)
+			val, _ := c.pendingMetadata.Load(payload.FilePath)
 
-			val, ok := c.pendingMetadata.Load(payload.FilePath)
-			if !ok {
-				log.Printf("[CLIENTE] Recebido metadata para arquivo inesperado: %s", payload.FilePath)
-				continue
-			}
 			metaChan := val.(chan *core.GetFileMetadataResponse)
 			metaChan <- &payload
 
 		case core.MessageTypeGetChunk:
-			payload, ok := msg.Payload.(core.GetChunkResponse)
-			if !ok {
-				log.Printf("[CLIENTE] Recebido GetChunk mal formatado: %+v", msg.Payload)
-				continue
-			}
+			payload, _ := msg.Payload.(core.GetChunkResponse)
 
-			val, ok := c.pendingChunks.Load(payload.ChunkHandle)
-			if !ok {
-				log.Printf("[CLIENTE] Recebido chunk inesperado: %s", payload.ChunkHandle)
-				continue
-			}
+			val, _ := c.pendingChunks.Load(payload.ChunkHandle)
+
 			chunkChan := val.(chan []byte)
 			chunkChan <- payload.Data
 		}

@@ -54,7 +54,6 @@ echo "---------------------------------------------------"
 echo -e "Comandos disponíveis:"
 echo -e "  ${CYAN}put${NC} <arquivo_local> <caminho_remoto>  : Enviar arquivo"
 echo -e "  ${CYAN}get${NC} <caminho_remoto> <arquivo_local>  : Baixar arquivo"
-echo -e "  ${CYAN}ls${NC}                                   : Listar arquivos locais"
 echo -e "  ${CYAN}exit${NC}                                 : Sair"
 echo "---------------------------------------------------"
 
@@ -80,9 +79,6 @@ while true; do
                 # Executa o binário do cliente
                 $CLIENT_BIN get "$arg1" "$arg2"
             fi
-            ;;
-        ls)
-            ls --color=auto
             ;;
         exit|quit)
             echo "Encerrando cliente..."

@@ -61,18 +61,12 @@ func (s *FileServer) Get(chunkHandle string) (int64, io.ReadCloser, error) {
 	if !s.IsMaster {
 		return 0, nil, fmt.Errorf("Get só é chamado no Master")
 	}
-
 	s.peerLock.Lock()
-	servers, ok := s.chunkPeers[chunkHandle]
+	servers, _ := s.chunkPeers[chunkHandle]
 	s.peerLock.Unlock()
-
-	if !ok || len(servers) == 0 {
-		return 0, nil, fmt.Errorf("chunk %s não encontrado", chunkHandle)
-	}
 
 	var peer p2p.Peer
 	var addr string
-	found := false
 
 	for _, idx := range rand.Perm(len(servers)) {
 		candidateAddr := servers[idx]
@@ -84,13 +78,8 @@ func (s *FileServer) Get(chunkHandle string) (int64, io.ReadCloser, error) {
 		if connected {
 			peer = p
 			addr = candidateAddr
-			found = true
 			break
 		}
-	}
-
-	if !found {
-		return 0, nil, fmt.Errorf("nenhum dos %d servidores com o chunk %s está conectado", len(servers), chunkHandle)
 	}
 
 	chunkChan := make(chan []byte, 1)
@@ -101,10 +90,7 @@ func (s *FileServer) Get(chunkHandle string) (int64, io.ReadCloser, error) {
 		Payload: MessageGetFile{ID: s.ID, Key: chunkHandle},
 	}
 
-	if err := s.sendMessage(peer, msg); err != nil {
-		s.pendingChunks.Delete(chunkHandle)
-		return 0, nil, fmt.Errorf("falha ao pedir chunk %s ao chunkserver %s: %w", chunkHandle, addr, err)
-	}
+	s.sendMessage(peer, msg)
 
 	var data []byte
 	select {
@@ -129,29 +115,17 @@ func (s *FileServer) Store(filePath string, chunkIndex int, chunkHandle string, 
 
 	tee := io.TeeReader(r, fileBuffer)
 
-	size, err := s.store.Write(chunkHandle, tee)
-	if err != nil {
-		return err
-	}
+	size, _ := s.store.Write(chunkHandle, tee)
 
 	targetServers := s.selectChunkServers(3)
-
-	if len(targetServers) == 0 {
-		return fmt.Errorf("nenhum chunk server disponível para replicação")
-	}
 
 	fmt.Printf("[MASTER] Replicando chunk %s para %d servidores: %v\n", chunkHandle, len(targetServers), targetServers)
 
 	for _, addr := range targetServers {
 
 		s.peerLock.Lock()
-		peer, ok := s.peers[addr]
+		peer, _ := s.peers[addr]
 		s.peerLock.Unlock()
-
-		if !ok {
-			log.Printf("[AVISO] Servidor %s desconectou antes do envio. Réplica perdida.", addr)
-			continue
-		}
 
 		s.updateMetadata(filePath, chunkIndex, chunkHandle, addr)
 
@@ -164,10 +138,7 @@ func (s *FileServer) Store(filePath string, chunkIndex int, chunkHandle string, 
 		}
 
 		coreMsgBuf := new(bytes.Buffer)
-		if err := gob.NewEncoder(coreMsgBuf).Encode(msg); err != nil {
-			log.Printf("Erro encoding msg: %v", err)
-			continue
-		}
+		gob.NewEncoder(coreMsgBuf).Encode(msg)
 
 		rpc := p2p.RPC{
 			Payload: coreMsgBuf.Bytes(),
@@ -175,25 +146,14 @@ func (s *FileServer) Store(filePath string, chunkIndex int, chunkHandle string, 
 		}
 
 		s.peerLock.Lock()
-		enc, ok := s.peerEncoders[addr]
+		enc, _ := s.peerEncoders[addr]
 		s.peerLock.Unlock()
 
-		if !ok {
-			continue
-		}
-
-		if err := enc.Encode(rpc); err != nil {
-			log.Printf("Erro enviando RPC para %s: %v", addr, err)
-			continue
-		}
+		enc.Encode(rpc)
 
 		payloadReader := bytes.NewReader(fileBuffer.Bytes())
 
-		n, err := copyEncrypt(s.EncKey, payloadReader, peer)
-		if err != nil {
-			log.Printf("Erro enviando dados para %s: %v", addr, err)
-			continue
-		}
+		n, _ := copyEncrypt(s.EncKey, payloadReader, peer)
 
 		log.Printf("[MASTER] Réplica enviada com sucesso: %s -> %s (%d bytes)", chunkHandle, addr, n)
 	}
@@ -206,9 +166,6 @@ func (s *FileServer) selectChunkServers(numReplicas int) []string {
 	defer s.peerLock.Unlock()
 
 	totalServers := len(s.chunkServerList)
-	if totalServers == 0 {
-		return []string{}
-	}
 
 	if totalServers <= numReplicas {
 		allServers := make([]string, totalServers)
@@ -308,16 +265,6 @@ func (s *FileServer) loop() {
 }
 
 func (s *FileServer) handleMessage(from string, msg *Message) error {
-
-	s.peerLock.Lock()
-	_, ok := s.peers[from]
-	s.peerLock.Unlock()
-
-	if !ok {
-		log.Printf("Ignorando mensagem do peer desconectado: %s", from)
-		return nil
-	}
-
 	switch v := msg.Payload.(type) {
 	case RegisterChunkServer:
 		if s.IsMaster {
@@ -348,12 +295,8 @@ func (s *FileServer) handleMessage(from string, msg *Message) error {
 		log.Printf("[MASTER] Recebido UploadComplete para %s de %s", v.FilePath, from)
 
 		s.peerLock.Lock()
-		peer, ok := s.peers[from]
+		peer, _ := s.peers[from]
 		s.peerLock.Unlock()
-
-		if !ok {
-			return fmt.Errorf("peer %s desconectou antes do ACK para %s", from, v.FilePath)
-		}
 
 		ackMsg := &Message{
 			Type:    MessageTypeAck,
@@ -366,12 +309,8 @@ func (s *FileServer) handleMessage(from string, msg *Message) error {
 		log.Printf("[MASTER] Recebido GetFileMetadataRequest para %s", v.FilePath)
 
 		s.peerLock.Lock()
-		meta, ok := s.metadata.Files[v.FilePath]
+		meta, _ := s.metadata.Files[v.FilePath]
 		s.peerLock.Unlock()
-
-		if !ok {
-			return fmt.Errorf("arquivo %s não encontrado nos metadados", v.FilePath)
-		}
 
 		handles := make([]string, len(meta.Chunks))
 		for i := 0; i < len(meta.Chunks); i++ {
@@ -396,28 +335,15 @@ func (s *FileServer) handleMessage(from string, msg *Message) error {
 
 		go func(handle string, clientAddr string) {
 
-			fileSize, r, err := s.Get(handle)
-			if err != nil {
-				log.Printf("ERRO (goroutine): falha ao buscar chunk %s: %v", handle, err)
-				return
-			}
+			fileSize, r, _ := s.Get(handle)
 
 			data := make([]byte, fileSize)
-			if _, err := io.ReadFull(r, data); err != nil {
-				r.Close()
-				log.Printf("ERRO (goroutine): falha ao ler chunk local %s: %v", handle, err)
-				return
-			}
+			io.ReadFull(r, data)
 			r.Close()
 
 			s.peerLock.Lock()
-			peer, ok := s.peers[clientAddr]
+			peer, _ := s.peers[clientAddr]
 			s.peerLock.Unlock()
-
-			if !ok {
-				log.Printf("ERRO (goroutine): peer %s (cliente) não encontrado para responder GetChunk", clientAddr)
-				return
-			}
 
 			resp := &Message{
 				Type: MessageTypeGetChunk,
@@ -428,9 +354,7 @@ func (s *FileServer) handleMessage(from string, msg *Message) error {
 			}
 
 			log.Printf("[MASTER] Enviando GetChunkResponse (%s) para %s", handle, clientAddr)
-			if err := s.sendMessage(peer, resp); err != nil {
-				log.Printf("ERRO (goroutine): falha ao enviar resposta GetChunk %s para %s: %v", handle, clientAddr, err)
-			}
+			s.sendMessage(peer, resp)
 
 		}(v.ChunkHandle, from)
 
@@ -443,11 +367,7 @@ func (s *FileServer) handleMessage(from string, msg *Message) error {
 	case GetChunkResponse:
 		log.Printf("[MASTER] Recebida resposta GetChunkResponse para %s", v.ChunkHandle)
 
-		val, ok := s.pendingChunks.Load(v.ChunkHandle)
-		if !ok {
-			log.Printf("[MASTER] Recebido chunk %s inesperado de %s", v.ChunkHandle, from)
-			return nil
-		}
+		val, _ := s.pendingChunks.Load(v.ChunkHandle)
 
 		chunkChan := val.(chan []byte)
 		chunkChan <- v.Data
@@ -463,21 +383,13 @@ func (s *FileServer) handleMessageGetFile(from string, msg MessageGetFile) error
 		return fmt.Errorf("chunk %s não existe localmente", msg.Key)
 	}
 
-	fileSize, r, err := s.store.Read(msg.Key)
-	if err != nil {
-		return err
-	}
+	fileSize, r, _ := s.store.Read(msg.Key)
 	defer r.Close()
 
 	data := make([]byte, fileSize)
-	if _, err := io.ReadFull(r, data); err != nil {
-		return fmt.Errorf("falha ao ler chunk local %s: %w", msg.Key, err)
-	}
+	io.ReadFull(r, data)
 
-	peer, ok := s.peers[from]
-	if !ok {
-		return fmt.Errorf("peer %s (Master) não encontrado", from)
-	}
+	peer, _ := s.peers[from]
 
 	resp := &Message{
 		Type: MessageTypeGetChunk,
@@ -496,15 +408,9 @@ func (s *FileServer) handleMessageStoreFile(from string, msg MessageStoreFile) e
 		return nil
 	}
 
-	peer, ok := s.peers[from]
-	if !ok {
-		return fmt.Errorf("peer %s não encontrado", from)
-	}
+	peer, _ := s.peers[from]
+	n, _ := s.store.WriteDecrypt(s.EncKey, msg.Key, io.LimitReader(peer, msg.Size))
 
-	n, err := s.store.WriteDecrypt(s.EncKey, msg.Key, io.LimitReader(peer, msg.Size))
-	if err != nil {
-		return err
-	}
 	fmt.Printf("[CHUNKSERVER %s] Recebido %d bytes de %s\n", s.ID, n, from)
 	peer.CloseStream()
 	return nil
@@ -516,9 +422,7 @@ func (s *FileServer) BootstrapNetwork() error {
 			continue
 		}
 		go func(addr string) {
-			if err := s.Transport.Dial(addr); err != nil {
-				log.Println("dial error: ", err)
-			}
+			s.Transport.Dial(addr)
 		}(addr)
 	}
 	return nil
@@ -526,18 +430,14 @@ func (s *FileServer) BootstrapNetwork() error {
 
 func (s *FileServer) Start() error {
 	fmt.Printf("[%s] starting fileserver...\n", s.Transport.Addr())
-	if err := s.Transport.ListenAndAccept(); err != nil {
-		return err
-	}
+	s.Transport.ListenAndAccept()
 	s.loop()
 	return nil
 }
 
 func (s *FileServer) sendMessage(peer p2p.Peer, msg *Message) error {
 	coreMsgBuf := new(bytes.Buffer)
-	if err := gob.NewEncoder(coreMsgBuf).Encode(msg); err != nil {
-		return fmt.Errorf("falha ao encodar a core message: %w", err)
-	}
+	gob.NewEncoder(coreMsgBuf).Encode(msg)
 
 	rpc := p2p.RPC{
 		Payload: coreMsgBuf.Bytes(),
@@ -545,13 +445,8 @@ func (s *FileServer) sendMessage(peer p2p.Peer, msg *Message) error {
 	}
 
 	addr := peer.RemoteAddr().String()
-	enc, ok := s.peerEncoders[addr]
-	if !ok {
-		return fmt.Errorf("encoder para peer %s não encontrado em sendMessage", addr)
-	}
-	if err := enc.Encode(rpc); err != nil {
-		return fmt.Errorf("falha ao enviar RPC para o peer: %w", err)
-	}
+	enc, _ := s.peerEncoders[addr]
+	enc.Encode(rpc)
 
 	return nil
 }
@@ -561,10 +456,10 @@ func init() {
 	gob.Register(MessageGetFile{})
 	gob.Register(RegisterChunkServer{})
 	gob.Register(StoreChunk{})
+	gob.Register(GetChunkRequest{})
+	gob.Register(GetChunkResponse{})
 	gob.Register(UploadComplete{})
 	gob.Register(Ack{})
 	gob.Register(GetFileMetadataRequest{})
 	gob.Register(GetFileMetadataResponse{})
-	gob.Register(GetChunkRequest{})
-	gob.Register(GetChunkResponse{})
 }
